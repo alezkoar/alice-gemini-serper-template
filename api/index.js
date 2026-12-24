@@ -1,9 +1,6 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { rootCertificates } from "node:tls";
 
