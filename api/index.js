@@ -1,5 +1,14 @@
 
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { Agent } from "node:https";
+
+const httpsAgent = new Agent({
+  ca: [
+    readFileSync(new URL("../certs/russian_trusted_root_ca_pem.crt", import.meta.url)),
+    readFileSync(new URL("../certs/russian_trusted_sub_ca_pem.crt", import.meta.url))
+  ]
+});
 
 const DEFAULT_MODEL = "GigaChat-3-Ultra";
 
