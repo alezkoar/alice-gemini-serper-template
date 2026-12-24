@@ -2,6 +2,15 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { request as httpsRequest } from "node:https";
+import { rootCertificates } from "node:tls";
+
+const GIGACHAT_CA = [
+  readFileSync(new URL("../certs/russian_trusted_root_ca_pem.crt", import.meta.url)),
+  readFileSync(new URL("../certs/russian_trusted_sub_ca_pem.crt", import.meta.url))
+];
 
 const DEFAULT_MODEL = "GigaChat-3-Ultra";
 
@@ -11,7 +20,7 @@ const MAX_ALICE_TEXT = 1024;
 
 const TOTAL_RESPONSE_BUDGET_MS = 3600;
 const SERPER_TIMEOUT_MS = 600;
-const GIGACHAT_AUTH_TIMEOUT_MS = 900;
+const GIGACHAT_AUTH_TIMEOUT_MS = 1500;
 
 const SYSTEM_PROMPT = [
   "Ты — полезный голосовой помощник в навыке Яндекс Алисы.",
@@ -73,24 +82,65 @@ function safeHistory(history) {
     }));
 }
 
-async function fetchJson(url, options, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(),
-    Math.max(100, timeoutMs)
-  );
+async function fetchJson(url, options = {}, timeoutMs = 3000) {
+  return new Promise((resolve, reject) => {
+    const isGigaChat =
+      url.includes("ngw.devices.sberbank.ru") ||
+      url.includes("api.giga.chat");
 
-  try {
-    const response = await fetch(url, {
-      ...options,
-      signal: controller.signal
+    const timer = setTimeout(() => {
+      req.destroy(new Error("REQUEST_TIMEOUT"));
+    }, Math.max(100, timeoutMs));
+
+    const requestOptions = {
+      method: options.method || "GET",
+      headers: options.headers || {},
+      ...(isGigaChat
+        ? { ca: [...rootCertificates, ...GIGACHAT_CA] }
+        : {})
+    };
+
+    const req = httpsRequest(url, requestOptions, response => {
+      let rawData = "";
+
+      response.setEncoding("utf8");
+
+      response.on("data", chunk => {
+        rawData += chunk;
+      });
+
+      response.on("end", () => {
+        clearTimeout(timer);
+
+        let data = {};
+
+        try {
+          data = JSON.parse(rawData);
+        } catch {
+          data = {};
+        }
+
+        resolve({
+          response: {
+            ok: response.statusCode >= 200 && response.statusCode < 300,
+            status: response.statusCode
+          },
+          data
+        });
+      });
     });
 
-    const data = await response.json().catch(() => ({}));
-    return { response, data };
-  } finally {
-    clearTimeout(timer);
-  }
+    req.on("error", error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+
+    if (options.body) {
+      req.write(options.body);
+    }
+
+    req.end();
+  });
 }
 
 async function searchWeb(query, timeoutMs) {
@@ -304,7 +354,11 @@ function errorForUser(error) {
   switch (error?.message) {
     case "MISSING_GIGACHAT_KEY":
       return "Сервер пока не настроен. Проверьте GIGACHAT_AUTH_KEY в Vercel.";
-
+    case "REQUEST_TIMEOUT":
+    case "TIME_BUDGET_EXHAUSTED":
+    case "AbortError":
+      return "Не успела подготовить ответ. Попробуйте задать вопрос ещё раз.";
+      
     case "GIGACHAT_AUTH_REJECTED":
       return "Не удалось авторизоваться в GigaChat. Проверьте ключ авторизации и настройки доступа.";
 
@@ -407,10 +461,11 @@ export default async function handler(req, res) {
       ? "TIME_BUDGET_EXHAUSTED"
       : error;
 
-    console.warn(
-      "Alice webhook returned a fallback response:",
-      safeError?.message || "unknown error"
-    );
+    console.warn("Alice webhook error:", {
+  message: safeError?.message,
+  cause: safeError?.cause?.message,
+  code: safeError?.cause?.code
+});
 
     return res.status(200).json(
       aliceResponse(errorForUser(safeError), false, oldHistory)
