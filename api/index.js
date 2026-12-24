@@ -159,7 +159,8 @@ async function askYandexGPT(text, history, searchContext, timeoutMs) {
   );
 
   if (!response.ok) {
-    console.error("YandexGPT request failed with HTTP", response.status);
+  console.error("YandexGPT request failed with HTTP", response.status);
+  console.error("YandexGPT error details:", JSON.stringify(data).slice(0, 1000));
 
     if (response.status === 401 || response.status === 403) {
       throw new Error("YANDEX_KEY_REJECTED");
